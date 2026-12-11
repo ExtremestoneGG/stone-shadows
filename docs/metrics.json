@@ -1,0 +1,43 @@
+{
+  "on": {
+    "runs": [
+      {
+        "frames": 693,
+        "p99_ms": 12.624200820922852,
+        "seconds": 6.006300981998444
+      },
+      {
+        "frames": 706,
+        "p99_ms": 13.02560043334961,
+        "seconds": 6.0049778175354005
+      },
+      {
+        "frames": 720,
+        "p99_ms": 9.090800285339355,
+        "seconds": 6.003348007202148
+      }
+    ],
+    "fps": 117.62663877153801
+  },
+  "off": {
+    "runs": [
+      {
+        "frames": 157,
+        "p99_ms": 105.39679718017578,
+        "seconds": 6.0258865089416505
+      },
+      {
+        "frames": 157,
+        "p99_ms": 108.60279846191406,
+        "seconds": 6.0187669982910155
+      },
+      {
+        "frames": 148,
+        "p99_ms": 117.6032943725586,
+        "seconds": 5.995952103614807
+      }
+    ],
+    "fps": 25.60889639548509
+  },
+  "description": "Visual preview only. FPS labels are observed throughput from three six-second windows per setting. Another Horizon client was present during the test and GPU contention was uncontrolled. No performance gain can be inferred. Same shader, camera, Vulkan, 1280 × 720, eight chunks; captured solar times differ by two ticks."
+}

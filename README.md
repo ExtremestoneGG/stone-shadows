@@ -37,3 +37,5 @@ The figure shows mean run-level 99th-percentile frame time in milliseconds (lowe
 
 ## License and source
 See LICENSE, LICENSES and THIRD_PARTY_NOTICES.md. The patch targets the exact upstream commit listed above.
+
+[Drag the interactive shadow comparison](https://extremestonegg.github.io/stone-shadows/). Captured FPS is illustrative only because GPU load was uncontrolled.
