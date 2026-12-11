@@ -1,12 +1,17 @@
 param([string]$Launcher,[string]$GameDir=(Join-Path $env:APPDATA 'horizon'),[switch]$VerifyOnly)
 $ErrorActionPreference='Stop'
-$base='nightly-2026-11-22-f1bb66f'
+$testedBases = @('nightly-2026-12-03-8c40222-mirror.1', 'nightly-2026-11-22-f1bb66f')
+$versions = Join-Path $env:APPDATA 'horizon-launcher/versions'
+$base = $testedBases | Where-Object {
+    Test-Path -LiteralPath (Join-Path $versions "$_/.local/horizon-client/26.3/assets") -PathType Container
+} | Select-Object -First 1
 foreach($line in (Get-Content "$PSScriptRoot/SHA256SUMS.txt")){
  $hash,$file=$line -split '  ',2
  if((Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file)).Hash -ne $hash){throw "Damaged file: $file"}
 }
 if($VerifyOnly){Write-Host 'Package verified.';return}
-if(!(Test-Path "$env:APPDATA/horizon-launcher/versions/$base/.local/horizon-client/26.3/assets")){throw "Prepare $base in Horizon Launcher first."}
+if (!$base) { throw "Prepare one of the tested Horizon versions: $($testedBases -join ', ')." }
+Write-Host "Using prepared Horizon base $base."
 if(!$Launcher){
  Add-Type -AssemblyName System.Windows.Forms
  $dialog=New-Object Windows.Forms.OpenFileDialog
@@ -28,3 +33,4 @@ if($proc.ExitCode -ne 0){throw "Launcher import failed ($($proc.ExitCode))"}
 New-Item -ItemType Directory -Path "$packs/.stone-shadows" -Force|Out-Null
 foreach($file in $files.Keys){if(!(Test-Path -LiteralPath $files[$file])){[IO.File]::Copy("$PSScriptRoot/$file",$files[$file],$false)}}
 Write-Host 'Installed. Open Horizon Launcher, play the selected imported build and enable Vanilla shadows under Graphics > Shaders.'
+
