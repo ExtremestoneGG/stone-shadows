@@ -1,0 +1,1188 @@
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -5327,7 +5327,9 @@
+         laps.lap("eg_fire_stands");
+         // `ItemEntityRenderer`.
+         self.mark_entity(out.len(), "minecraft:item");
++        let stone_start=out.len();
+         self.dropped_item_geometry(camera, alpha, &mut out);
++        for v in &mut out[stone_start..] {v.layer |= 1<<29;}
+         self.mark_motion(out.len(), 0);
+         // `VaultRenderer`.
+         self.mark_entity(out.len(), "");
+@@ -5375,6 +5377,7 @@
+         self.mark_motion(player_start, Self::MOTION_OWN_PLAYER);
+         let player_alpha = self.own_player_alpha();
+         self.player_model_geometry(camera, player_alpha, &mut out);
++        for vertex in &mut out[player_start..] { vertex.layer |= 1 << 28; }
+         if self.own_body_in_view()
+             && let Some(p) = &self.player
+             && p.fire_ticks > 0
+@@ -5410,7 +5413,7 @@
+                 .borrow_mut()
+                 .extend(out.drain(player_start..));
+         }
+-        self.lit_entity(player_start..out.len());
++        self.stone_living(player_start..out.len(), self.posed_vertices());
+         self.mark_motion(out.len(), 0);
+         // What crates draw around players: first person, see-through (game/player_hooks.rs).
+         self.players_after_geometry(camera, alpha, &mut out);
+@@ -8803,6 +8806,22 @@
+                     horizon_client::debug_overlay::GPU_TIMING_GAP
+                 });
+                 self.native_shaders.hand_over(renderer);
++                if !title && self.dim.id()=="minecraft:overworld" {
++                    let world=&self.world;
++                    renderer.stone_terrain(frame.camera,&self.save.root,|[x,y,z]| {
++                        let chunk=world.chunks.get(&(x,z))?;
++                        Some(chunk.section_index(y*16).map(|i|chunk.sections[i].clone()))
++                    },|key|world.chunks.get(&key).cloned(),||self.res.facts().states.iter().map(|s|
++                        if s.name.ends_with("_slab") || s.name.ends_with("_stairs") {
++                            let mut mask=0u8;
++                            for bit in 0..8 {
++                                let point=[bit&1,(bit>>1)&1,(bit>>2)&1].map(|v|0.25+0.5*f64::from(v));
++                                if s.outline.iter().any(|b|(0..3).all(|i|point[i]>=b[i] && point[i]<b[i+3])) {mask|=1<<bit;}
++                            }
++                            mask
++                        } else if (s.can_occlude && s.solid_render && s.full_collision) || s.name.ends_with("_leaves") {255} else {0}
++                    ).collect());
++                }
+                 renderer.stage_prepared_draws(&prepared_draws);
+                 consume(renderer, &frame)
+             }
+--- a/crates/horizon-client/assets/horizon/lang/pt_br.json
++++ b/crates/horizon-client/assets/horizon/lang/pt_br.json
+@@ -1,4 +1,12 @@
+ {
++  "Stone Shaders": "Sombreadores Stone",
++  "Shader mode": "Modo de sombreamento",
++  "Packs and settings...": "Pacotes e configurações...",
++  "Revalidate cache": "Revalidar cache (seções residentes)",
++  "Static solar visibility and the active shader pack.": "Visibilidade solar do terreno e pacote em uso.",
++  "Switches between original packs, Stone and shaders off.": "Alterna entre os pacotes originais, Stone e desligado.",
++  "Selects a pack and opens its options.": "Seleciona um pacote e abre suas opções.",
++  "Revalidates the nearby terrain cache. Shows resident sections.": "Revalida o terreno próximo. O número indica seções residentes.",
+   "%s KiB/frame": "%s KiB/quadro",
+   "%s MiB/frame": "%s MiB/quadro",
+   "%s chunks": "%s pedaços",
+--- a/crates/horizon-client-render/src/graphics_ui.rs
++++ b/crates/horizon-client-render/src/graphics_ui.rs
+@@ -119,6 +119,16 @@
+     ShadowCache,
+     /// Opens the shader pack list (`options_ui::Page::ShaderPacks`).
+     ShaderPacks,
++    StoneMode,
++    StoneLiving,
++    StoneSmall,
++    StoneDetail,
++    StoneStrength,
++    StoneRes,
++    StonePixel,
++    StoneFill,
++    StoneCache,
++    StoneCompatibility,
+     GraphicsApi,
+     TranslucentBatching,
+ }
+@@ -526,21 +536,21 @@
+         ),
+         (
+             Page::Shaders,
+-            vec![(
+-                "Shader packs",
+-                vec![
+-                    h(
+-                        H::ShaderPacks,
+-                        High,
+-                        "Picks a shader pack, Horizon's or a shaders/ folder one, and sets its options.",
+-                    ),
+-                    h(
+-                        H::ShadowCache,
+-                        Saves,
+-                        "Reuses the pack shadow map when sun, view and world match. Off by default.",
+-                    ),
+-                ],
+-            )],
++            vec![("Stone Shadows", vec![
++                h(H::StoneMode, Low, "Caches sunlight per terrain section as the world streams in."),
++                h(H::StoneLiving, Medium, "Players and mobs cast moving shadows."),
++                h(H::StoneSmall, Medium, "Adds tagged projectiles and other small entity models."),
++                h(H::StoneDetail, High, "Includes block entity models in the real-time shadow pass."),
++                h(H::StoneStrength, None, "Adjusts the amount of direct sunlight removed in shadow."),
++                h(H::StoneRes, High, "Higher resolutions use more GPU memory and render time."),
++                h(H::StonePixel, Low, "Snaps shadow samples to texels for a blockier edge."),
++                h(H::StoneFill, Low, "Moves the shadow edge across a block as the sun changes angle."),
++                h(H::StoneCompatibility, None, "Unadapted packs keep their original rendering and shadow settings."),
++                h(H::StoneCache, None, "Rechecks nearby terrain. The number shows resident sections."),
++            ]), ("Shader packs", vec![
++                h(H::ShaderPacks, High, "Choose a shader pack and edit its visual effects."),
++                h(H::ShadowCache, Saves, "Reuses a pack shadow map when the view, sun and scene match."),
++            ])],
+         ),
+         (
+             Page::Advanced,
+@@ -987,6 +997,16 @@
+             H::BatteryMode => labelled("Battery Mode", on_off(g.battery)),
+             H::ShadowCache => labelled("Shadow Cache", on_off(g.shadow_cache)),
+             // A press across the row, as Calibrate...: the list it opens shows the pick.
++            H::StoneMode => labelled("Vanilla shadows", on_off(g.stone.enabled)),
++            H::StoneLiving => labelled("Living entity shadows", on_off(g.stone.living)),
++            H::StoneSmall => labelled("Small object shadows", on_off(g.stone.small)),
++            H::StoneDetail => labelled("Detailed block shadows", on_off(g.stone.detail)),
++            H::StoneStrength => labelled("Shadow darkness", format!("{}%",g.stone.strength)),
++            H::StoneRes => labelled("Shadow resolution", g.stone.resolution),
++            H::StonePixel => labelled("Pixelated entity shadows", on_off(g.stone.pixel)),
++            H::StoneFill => labelled("Directional transition", on_off(g.stone.fill)),
++            H::StoneCompatibility => labelled("Shadow provider",if !g.stone.enabled {"Pack default"} else if !g.shader_pack.is_empty() && !g.shader_pack.starts_with("horizon:") {"Pack default"} else if crate::gfx::stone_compatible() {"Stone Shadows"} else {"Pack default / pending"}),
++            H::StoneCache => labelled("Revalidate cache",crate::gfx::stone_pages()),
+             H::ShaderPacks => Text::literal(lang::get("Shader Packs...")),
+             H::GraphicsApi => labelled("Graphics API", g.api.label()),
+             // Greyed out where the device can't (`Item::blocked`): Off, as it is there, while
+@@ -1127,6 +1147,14 @@
+             }
+             H::HdrLook => g.hdr_look = step(&HdrLook::ALL, g.hdr_look, back),
+             H::BatteryMode => g.battery = !g.battery,
++            H::StoneMode => g.stone.enabled = !g.stone.enabled,
++            H::StoneLiving => g.stone.living = !g.stone.living,
++            H::StoneSmall => g.stone.small = !g.stone.small,
++            H::StoneDetail => g.stone.detail = !g.stone.detail,
++            H::StoneStrength => g.stone.strength = step(&[0,10,25,40,55,70,85,100],g.stone.strength,back),
++            H::StoneRes => g.stone.resolution = step(&[128,256,512,1024,2048],g.stone.resolution,back),
++            H::StonePixel => g.stone.pixel = !g.stone.pixel,
++            H::StoneFill => g.stone.fill = !g.stone.fill,
+             H::ShadowCache => g.shadow_cache = !g.shadow_cache,
+             H::GraphicsApi => {
+                 g.api = step(GraphicsApi::choices(), g.api, back);
+@@ -1245,12 +1273,18 @@
+     fn steps(self, s: &Settings) -> bool {
+         self.switch(s).is_none()
+             && self.slider(s).is_none()
+-            && !matches!(self, Item::Horizon(H::HdrCalibrate | H::ShaderPacks))
++            && !matches!(self, Item::Horizon(H::HdrCalibrate | H::StoneMode | H::StoneCompatibility | H::StoneCache | H::ShaderPacks))
+     }
+     /// On/off settings and their value.
+     pub fn switch(self, s: &Settings) -> Option<bool> {
+         let g = &s.horizon;
+         Some(match self {
++            Item::Horizon(H::StoneMode) => g.stone.enabled,
++            Item::Horizon(H::StoneLiving) => g.stone.living,
++            Item::Horizon(H::StoneSmall) => g.stone.small,
++            Item::Horizon(H::StoneDetail) => g.stone.detail,
++            Item::Horizon(H::StonePixel) => g.stone.pixel,
++            Item::Horizon(H::StoneFill) => g.stone.fill,
+             Item::Horizon(H::CaveCulling) => g.cave_culling,
+             Item::Horizon(H::OpaqueIce) => g.opaque_ice,
+             Item::Horizon(H::CacheShulkerBoxes) => g.cache_shulker_boxes,
+@@ -1394,6 +1428,7 @@
+ /// Whether a setting is on the screen now: Upscaling only while TAA is, which does it.
+ fn shown(item: Item, s: &Settings) -> bool {
+     match item {
++        Item::Horizon(H::StoneLiving | H::StoneSmall | H::StoneDetail | H::StoneStrength | H::StoneRes | H::StonePixel | H::StoneFill) => s.horizon.stone.enabled,
+         Item::Horizon(H::Upscaling) => s.horizon.taa,
+         Item::Extra(crate::extras::Item::Fullbright) => !s.fullbright_held,
+         _ => true,
+@@ -1510,7 +1545,7 @@
+             g::gpu_culling_offer(),
+             g::reduced_far_detail_suggested(),
+         );
+-        shell::stamp_of(&(read(s), s.fullbright_held, &s.running_pack, offers))
++        shell::stamp_of(&(read(s), s.fullbright_held, &s.running_pack, offers, crate::gfx::stone_pages(),crate::gfx::stone_compatible()))
+     }
+     fn sheets(&self, s: &Settings) -> Vec<Sheet<Page, Item>> {
+         let sheet = |(page, groups): (Page, Vec<(&'static str, Vec<Setting>)>)| Sheet {
+@@ -1543,6 +1578,8 @@
+             }
+             Item::Horizon(H::HdrCalibrate) => vec![Output::Push(OptionsPage::HdrCalibration)],
+             // The list of either kind, as the Shaders page opens it from anywhere.
++            Item::Horizon(H::StoneCompatibility) => Vec::new(),
++            Item::Horizon(H::StoneCache) => { crate::gfx::stone_revalidate(); Vec::new() }
+             Item::Horizon(H::ShaderPacks) => {
+                 s.shader_options = None;
+                 vec![
+--- a/crates/horizon-client-render/src/graphics.rs
++++ b/crates/horizon-client-render/src/graphics.rs
+@@ -829,8 +829,17 @@
+         }
+     }
+ }
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct StoneSettings {
++    pub enabled: bool, pub living: bool, pub small: bool, pub detail: bool,
++    pub pixel: bool, pub resolution: u32, pub strength: u32, pub fill: bool,
++}
++impl Default for StoneSettings {
++    fn default() -> Self { Self { enabled:false, living:true, small:false, detail:false, pixel:false, resolution:512, strength:55, fill:false } }
++}
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct Graphics {
++    pub stone: StoneSettings,
+     pub preset: Preset,
+     /// Distant surface terrain range, in chunks; 0 disables LODs.
+     pub lod_distance: u32,
+@@ -972,6 +981,7 @@
+     /// not `shaderPack`, which versions before the clean-room rewrite saved and which stays
+     /// ignored.
+     pub shader_pack: String,
++    pub stone_original: String,
+ }
+ impl Default for Graphics {
+     fn default() -> Self {
+@@ -1033,6 +1043,8 @@
+             watchdog_driver: None,
+             translucent_batching: true,
+             shader_pack: String::new(),
++            stone: StoneSettings::default(),
++            stone_original: "horizon:stone_shaders".into(),
+         }
+     }
+ }
+@@ -1217,6 +1229,13 @@
+                 "watchdogApi" => g.watchdog_api = GraphicsApi::from_name(value),
+                 "watchdogDriver" => g.watchdog_driver = Some(value.to_owned()),
+                 "pickedShaderPack" => g.shader_pack = value.to_owned(),
++                "stoneSettings" => {
++                    let v:Vec<_>=value.split(',').map(str::parse::<u32>).collect::<std::result::Result<_,_>>().unwrap_or_default();
++                    if let [enabled,living,small,detail,pixel,res,strength,fill]=v.as_slice() {
++                        g.stone=StoneSettings{enabled:*enabled!=0,living:*living!=0,small:*small!=0,detail:*detail!=0,pixel:*pixel!=0,resolution:(*res).clamp(128,2048),strength:(*strength).min(100),fill:*fill!=0};
++                    }
++                }
++                "stoneOriginalPack" => g.stone_original = value.to_owned(),
+                 "overlay" => {
+                     g.overlay = match value {
+                         "fps" => Overlay::Fps,
+@@ -1309,6 +1328,9 @@
+             self.gpu_culling.key(),
+             self.parallel_tick.name(),
+         );
++        let v=self.stone;
++        text+=&format!("stoneSettings:{},{},{},{},{},{},{},{}\n",v.enabled as u8,v.living as u8,v.small as u8,v.detail as u8,v.pixel as u8,v.resolution,v.strength,v.fill as u8);
++        text += &format!("stoneOriginalPack:{}\n", self.stone_original);
+         if let Some(driver) = &self.hdr_failed_start {
+             text += &format!("hdrFailedStart:{driver}\n");
+         }
+--- a/crates/horizon-client-render/src/gfx.rs
++++ b/crates/horizon-client-render/src/gfx.rs
+@@ -538,6 +538,15 @@
+ mod native_executor;
+ mod native_material;
+ mod native_pack;
++mod stone_runtime;
++static STONE_COMPATIBLE:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
++pub fn stone_compatible()->bool{STONE_COMPATIBLE.load(std::sync::atomic::Ordering::Relaxed)}
++static STONE_PAGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++static STONE_RESET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++pub fn stone_pages() -> usize { STONE_PAGES.load(std::sync::atomic::Ordering::Relaxed) }
++pub fn stone_revalidate() { STONE_RESET.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
++mod stone_bake;
++mod stone_macro;
+ mod native_post;
+ use crate::render_slots as native_render;
+ mod native_shadow;
+@@ -6901,6 +6910,18 @@
+         }
+     }
+     /// The running Horizon pack's name, from its manifest.
++    pub fn stone_terrain(
++        &mut self, camera: DVec3, save: &std::path::Path,
++        section: impl Fn([i32;3]) -> Option<Option<std::sync::Arc<crate::chunk::Section>>>,
++        chunk: impl Fn((i32,i32))->Option<std::sync::Arc<crate::chunk::Chunk>>,
++        classes: impl FnOnce() -> Vec<u8>,
++    ) {
++        if let Some(native) = self.external.as_deref_mut()
++            .and_then(|p|(p as &mut dyn std::any::Any).downcast_mut::<native_pack::NativePack>())
++            && let Some(engine) = &mut native.stone {
++            engine.update(&self.queue,camera.floor().as_ivec3().to_array().map(|v|v.div_euclid(16)),save,section,chunk,classes);
++        }
++    }
+     pub fn native_pack_name(&self) -> Option<&str> {
+         self.pack_metadata.as_ref().map(|pack| pack.name.as_str())
+     }
+@@ -10198,7 +10219,8 @@
+         if !frame.title
+             && let Some(native) = &mut self.external
+         {
+-            let lists = shadow_view.is_some().then(|| external::ShadowLists {
++            let living_only=(native.as_ref() as &dyn std::any::Any).downcast_ref::<native_pack::NativePack>().is_some_and(|p| p.stone.is_some() && p.shadow.is_some());
++            let lists = (living_only || shadow_view.is_some()).then(|| external::ShadowLists {
+                 group: &self.group,
+                 sections: SectionLists {
+                     draws: &self.draws,
+--- a/crates/horizon-client-render/src/gfx/native_pack.rs
++++ b/crates/horizon-client-render/src/gfx/native_pack.rs
+@@ -18,6 +18,8 @@
+ use super::rt::scene::{RayScene, Traced};
+ 
+ pub struct NativePack {
++    pub(super) stone_detail:bool,
++    pub(super) stone: Option<super::stone_runtime::Engine>,
+     pub frame: NativeFrame,
+     pub sky: Option<NativeSky>,
+     pub material: Option<NativeMaterial>,
+@@ -317,12 +319,26 @@
+     ) -> Result<(Self, Vec<String>), String> {
+         let (globals, format) = (terrain.globals, terrain.format);
+         let kept = super::native_post::kept::Signature::of(&report, constants);
+-        let textures = super::native_post::pack_textures(device, queue, &report);
++        let mut textures = super::native_post::pack_textures(device, queue, &report);
++        super::STONE_COMPATIBLE.store(report.stone_shadows.is_some(),std::sync::atomic::Ordering::Relaxed);
++        let solar_enabled = constants.iter().find(|(id,_)| id == "shadows").is_none_or(|(_,v)| *v != 0.0);
++        let stone = if report.stone_shadows.is_some() && solar_enabled {
++            let idx = report.textures.iter().position(|(spec,_)| spec.id=="stone_visibility_v1")
++                .ok_or_else(||"Stone Shadow Engine: missing visibility v1 texture".to_string())?;
++            let engine=super::stone_runtime::Engine::new(device);
++            textures[idx].0=engine.view();
++            Some(engine)
++        } else {None};
+         // `[shadow]`, unless its option is off, at the size its options pick.
+         let chosen = report
+             .shadow
+             .as_ref()
+-            .and_then(|s| chosen_shadow(s, &report.manifest.options, constants));
++            .filter(|_| report.stone_shadows.is_none_or(|v| v.living || v.small || v.detail))
++            .and_then(|s| chosen_shadow(s, &report.manifest.options, constants))
++            .map(|mut shadow| {
++                if let Some(v)=report.stone_shadows { shadow.resolution=v.resolution; }
++                shadow
++            });
+         let settings = chosen
+             .as_ref()
+             .map(|settings| super::native_shadow::fitted(device, settings));
+@@ -392,6 +408,7 @@
+                     vertex,
+                     constants,
+                     grid,
++                    report.stone_shadows,
+                 )
+             })
+             .transpose()?;
+@@ -558,6 +575,8 @@
+         labels.extend(weather_label);
+         labels.extend(post.labels().into_iter().map(str::to_owned));
+         let pack = Self {
++            stone_detail:report.stone_shadows.is_some_and(|s|s.detail),
++            stone,
+             traces: report.manifest.ray_tracing.is_some(),
+             looks: terrain.looks.is_some(),
+             kept,
+--- a/crates/horizon-client-render/src/gfx/native_executor.rs
++++ b/crates/horizon-client-render/src/gfx/native_executor.rs
+@@ -39,6 +39,7 @@
+ 
+     /// The kept resources start over, and the light sources with the new world's sections.
+     fn world_cleared(&mut self) {
++        if let Some(engine)=&mut self.stone {engine.reset();}
+         if let Some(epochs) = &mut self.frame.epochs {
+             epochs.note(horizon_shader_api::kept::REASON_WORLD);
+         }
+--- /dev/null
++++ b/crates/horizon-client-render/src/gfx/stone_bake.rs
+@@ -0,0 +1,206 @@
++/*! Stone visibility ABI 1. Bits represent cell-centred rays on Horizon's
++east-west solar semicircle. Bake 16 receivers at once using occupancy rows.
++The precise direction of light used for shading remains the engine's. */
++use std::{collections::HashMap, path::Path, sync::OnceLock};
++use sha2::{Digest, Sha256};
++
++pub(super) const REACH: i32 = 32;
++pub(super) const DEPS: usize = 15; // five X sections, three Y sections, one Z slice
++pub(super) type Rows = [u16; 256];
++pub(super) type Page = Vec<u32>;
++
++fn rays() -> &'static Vec<Vec<(i32,i32)>> {
++    static STEPS: OnceLock<Vec<Vec<(i32,i32)>>> = OnceLock::new();
++    STEPS.get_or_init(|| (0..32).map(|i| {
++        let angle = (i as f64 + 0.5) * std::f64::consts::PI / 32.0;
++        let (dy, dx) = angle.sin_cos();
++        let step_x = if dx < 0.0 { -1 } else { 1 };
++        let delta_x = 1.0 / dx.abs();
++        let delta_y = 1.0 / dy;
++        let (mut tx,mut ty) = (delta_x * 0.5, delta_y * 0.5);
++        let (mut x,mut y) = (0,0);
++        let mut steps = Vec::new();
++        while tx.min(ty) <= f64::from(REACH) {
++            if tx < ty { x += step_x; tx += delta_x; }
++            else { y += 1; ty += delta_y; }
++            steps.push((x,y));
++        }
++        steps
++    }).collect())
++}
++
++fn row(deps: &[Rows], x: i32, y: usize, z: usize) -> u16 {
++    let block = (x.div_euclid(16) + 2) as usize + 5 * (y >> 4);
++    let index = ((y & 15) << 4) + z;
++    let shift = x.rem_euclid(16) as u32;
++    let low = deps[block][index] >> shift;
++    if shift == 0 { low } else { low | (deps[block+1][index] << (16-shift)) }
++}
++
++pub(super) fn bake(deps: &[Rows]) -> Page {
++    let mut out = vec![0;4096];
++    if deps.iter().all(|s| s.iter().all(|&r| r == 0)) { return out; }
++    for y in 0..16 { for z in 0..16 {
++        let first = y*256 + z*16;
++        for (bin,path) in rays().iter().enumerate() {
++            let mut hit = 0u16;
++            for &(dx,dy) in path {
++                hit |= row(deps, dx, y + dy as usize, z);
++                if hit == u16::MAX { break; }
++            }
++            while hit != 0 {
++                let bit = hit.trailing_zeros() as usize;
++                out[first + bit] |= 1 << bin;
++                hit &= hit-1;
++            }
++        }
++    }}
++    out
++}
++
++/// Each octant contributes only along the solar angles that intersect its XY box.
++fn apply_shapes(page:&mut [u32],parts:&[(usize,usize,usize,u8)]) {
++    if parts.is_empty(){return;}
++    // Relative offsets repeat at every receiver. Build the angle intervals once per process.
++    static INTERVALS:OnceLock<Vec<[u32;4]>>=OnceLock::new();
++    let table=INTERVALS.get_or_init(||{
++        let mut entries=Vec::new();
++        for dy in 0..=REACH { for dx in -REACH..=REACH {
++            entries.push(std::array::from_fn(|xy|{
++                let x0=f64::from(dx)-0.5+0.5*(xy&1) as f64;
++                let y0=f64::from(dy)-0.5+0.5*(xy>>1) as f64;
++                let (x1,y1)=(x0+0.5,y0+0.5);
++                if (dx==0 && dy==0) || y1<=0.0 {return 0;}
++                let mut bits=0;
++                for bin in 0..32 {
++                    let angle=(bin as f64+0.5)*std::f64::consts::PI/32.0;
++                    let (sy,sx)=angle.sin_cos();
++                    let tx0=x0/sx;let tx1=x1/sx;
++                    if tx0.min(tx1).max(y0/sy).max(0.0)<tx0.max(tx1).min(y1/sy).min(f64::from(REACH)){bits|=1<<bin;}
++                }
++                bits
++            }));
++        }}
++        entries
++    });
++    for &(section,row,x,mask) in parts {
++        let bx=(section%5) as i32*16-32+x as i32;
++        let by=(section/5) as i32*16+(row/16) as i32;
++        let z=row%16;
++        for ry in (by-REACH).max(0)..=by.min(15) {for rx in (bx-REACH).max(0)..=(bx+REACH).min(15) {
++            let dst=&mut page[(ry as usize*16+z)*16+rx as usize];
++            if *dst==u32::MAX {continue;}
++            let zhalf=((rx as usize+z)&1)*4;
++            let bits=&table[((by-ry)*(2*REACH+1)+bx-rx+REACH) as usize];
++            for (xy,&angles) in bits.iter().enumerate(){if mask & (1<<(zhalf+xy))!=0 {*dst|=angles;}}
++        }}
++    }
++}
++
++fn encode(words: &[u32]) -> Vec<u8> {
++    let mut ids = HashMap::new();
++    let mut palette = Vec::new();
++    let mut indices = Vec::with_capacity(words.len());
++    for &word in words {
++        let n = palette.len();
++        let id = *ids.entry(word).or_insert_with(|| { palette.push(word); n });
++        if id > 255 { return std::iter::once(0).chain(words.iter().flat_map(|w| w.to_le_bytes())).collect(); }
++        indices.push(id as u8);
++    }
++    let mut bytes = vec![1, (palette.len()-1) as u8];
++    bytes.extend(palette.iter().flat_map(|w| w.to_le_bytes()));
++    if palette.len()>1 { bytes.extend(indices); }
++    bytes
++}
++
++fn decode(data: &[u8]) -> Option<Page> {
++    if data.first()==Some(&0) && data.len()==16385 {
++        return Some(data[1..].chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect());
++    }
++    if *data.first()? != 1 {return None}
++    let n = usize::from(*data.get(1)?) + 1;
++    let end = 2+n*4;
++    if data.len()!=end+if n==1 {0} else {4096} {return None}
++    let p:Vec<_> = data[2..end].chunks_exact(4).map(|b|u32::from_le_bytes(b.try_into().unwrap())).collect();
++    if n==1 {return Some(vec![p[0];4096])}
++    data[end..].iter().map(|&id|p.get(id as usize).copied()).collect()
++}
++
++// Disk work is performed only by the bake worker. The content key covers
++// the data from all fifteen source sections, including previously empty ones.
++pub(super) fn cached(dir: &Path, key: [i32;3], deps: &[Rows]) -> Page {
++    cached_shapes(dir,key,deps,&[])
++}
++
++pub(super) fn cached_shapes(dir:&Path,key:[i32;3],deps:&[Rows],parts:&[(usize,usize,usize,u8)])->Page {
++    let mut hash = Sha256::new();
++    for &(section,row,x,mask) in parts {hash.update([section as u8,row as u8,x as u8,mask]);}
++    hash.update(b"Stone/SSE1/xy32/r32/v1");
++    for section in deps { for word in section {hash.update(word.to_le_bytes());} }
++    let identity: [u8;32] = hash.finalize().into();
++    let path=dir.join(format!("{}_{}_{}.sse",key[0],key[1],key[2]));
++    if std::fs::metadata(&path).is_ok_and(|m|m.len()<=16500)
++        && let Ok(data)=std::fs::read(&path)
++        && data.get(..32)==Some(identity.as_slice())
++        && let Some(payload)=data.get(64..)
++        && data.get(32..64)==Some(&Sha256::digest(payload)[..])
++        && let Some(page)=decode(payload) {return page}
++    let mut page=bake(deps);
++    apply_shapes(&mut page,parts);
++    let payload=encode(&page);
++    let tmp=path.with_extension(format!("{}.tmp", std::process::id()));
++    let mut data=identity.to_vec();data.extend(Sha256::digest(&payload));data.extend(payload);
++    if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp,data).is_ok() {
++        let _=std::fs::rename(&tmp,&path);
++    }
++    page
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test] fn dda_matches_bit_parallel_bake() {
++        let mut deps=vec![[0u16;256];DEPS];
++        for (i,s) in deps.iter_mut().enumerate(){for (j,r) in s.iter_mut().enumerate(){if (i*23+j)%11==0 {*r=0x8421;}}}
++        let page=bake(&deps);
++        for idx in (0..4096).step_by(11) {
++            let (x,y,z)=((idx%16) as i32,idx/256,(idx/16)%16);
++            for (i,steps) in rays().iter().enumerate() {
++                let hit=steps.iter().any(|&(dx,dy)|{
++                    let xx=x+dx;let yy=y+dy as usize;
++                    let section=(xx.div_euclid(16)+2) as usize+5*(yy/16);
++                    deps[section][(yy%16)*16+z] & (1u16 << xx.rem_euclid(16)) != 0
++                });
++                assert_eq!(page[idx] & (1<<i)!=0,hit);
++            }
++        }
++    }
++    #[test] fn disk_cache_recovers_corruption_and_tracks_adjacent_sections() {
++        let dir=std::env::temp_dir().join(format!("stone-cache-test-{}",std::process::id()));
++        let key=[-1,4,3]; let file=dir.join("-1_4_3.sse");
++        let mut deps=vec![[0;256];DEPS];
++        let empty=cached(&dir,key,&deps);
++        std::fs::write(&file,b"truncated").unwrap();
++        assert_eq!(cached(&dir,key,&deps),empty);
++        assert!(std::fs::metadata(&file).unwrap().len()>64);
++        deps[3]=[u16::MAX;256];
++        let changed=cached(&dir,key,&deps);
++        assert_ne!(changed,empty);
++        assert_eq!(cached(&dir,key,&deps),changed);
++        std::fs::remove_file(file).unwrap(); std::fs::remove_dir(dir).unwrap();
++    }
++    #[test] fn slabs_and_stair_quadrants_keep_different_sun_intervals(){
++        let sample=|mask|{let mut page=vec![0;4096];apply_shapes(&mut page,&[(2,6*16+3,8,mask)]);page};
++        let low=sample(0x33);let high=sample(0xcc);
++        assert!(low.iter().any(|w|*w!=0));assert!(high.iter().any(|w|*w!=0));
++        assert_ne!(low,high);
++        let left=sample(0x77);let right=sample(0xbb);
++        assert_ne!(left,right);
++        assert!(left.iter().zip(&low).all(|(a,b)|a&b==*b));
++    }
++    #[test] fn palette_and_raw_round_trip(){
++        for n in [1,2,256,257]{let p:Vec<_>=(0..4096).map(|i|i%n).collect();assert_eq!(decode(&encode(&p)),Some(p));}
++        assert_eq!(decode(&[1,200]),None);
++    }
++}
++
+--- /dev/null
++++ b/crates/horizon-client-render/src/gfx/stone_runtime.rs
+@@ -0,0 +1,123 @@
++use super::stone_bake::{self, DEPS};
++use crate::chunk::Section;
++use std::{collections::HashMap,path::{Path,PathBuf},sync::{Arc,mpsc},thread};
++type Key=[i32;3];
++type Inputs=[Option<Arc<Section>>;DEPS];
++
++const SLOTS:usize=256;
++const TILE_W:u32=64;
++const TILE_H:u32=65;
++const MAX_CHECKS:usize=8;
++fn slot([x,y,z]:Key)->usize {(x.rem_euclid(8)+8*z.rem_euclid(8)+64*y.rem_euclid(4)) as usize}
++fn origin(i:usize)->wgpu::Origin3d {wgpu::Origin3d{x:(i as u32%16)*TILE_W,y:(i as u32/16)*TILE_H,z:0}}
++fn same(a:&Inputs,b:&Inputs)->bool {a.iter().zip(b).all(|(a,b)| match(a,b){(Some(a),Some(b))=>Arc::ptr_eq(a,b),(None,None)=>true,_=>false})}
++fn inputs(key:Key, section:&impl Fn(Key)->Option<Option<Arc<Section>>>)->Option<Inputs>{
++    let mut result:Inputs=std::array::from_fn(|_|None);
++    for (i,out) in result.iter_mut().enumerate(){
++        *out=section([key[0]+(i%5) as i32-2,key[1]+(i/5) as i32,key[2]])?;
++    }
++    Some(result)
++}
++struct Job{key:Key,epoch:u64,source:Inputs,classes:Arc<Vec<u8>>,dir:PathBuf}
++struct Ready{key:Key,epoch:u64,source:Inputs,page:Vec<u32>}
++pub(super) struct Engine{
++    terrain:super::stone_macro::Macro, texture:wgpu::Texture, jobs:mpsc::SyncSender<Job>, results:mpsc::Receiver<Ready>,
++    revision:u64, busy:bool, epoch:u64, clear:bool, center:Option<Key>, order:Vec<Key>,cursor:usize,
++    classes:Option<Arc<Vec<u8>>>, resident:HashMap<usize,(Key,Inputs)>,
++}
++impl Engine{
++    pub(super) fn new(device:&wgpu::Device)->Self{
++        let texture=device.create_texture(&wgpu::TextureDescriptor{
++            label:Some("Stone solar signatures v1"),size:wgpu::Extent3d{width:1024,height:1360,depth_or_array_layers:1},
++            mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Rgba8Unorm,
++            usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,view_formats:&[]
++        });
++        let (tx,rx)=mpsc::sync_channel::<Job>(1);
++        let (done,results)=mpsc::sync_channel(1);
++        thread::spawn(move||{
++            while let Ok(job)=rx.recv(){
++                let mut deps=vec![[0u16;256];DEPS];
++                let mut parts:Vec<(usize,usize,usize,u8)>=Vec::new();
++                let mut states=[0;4096];
++                for (section,(rows,source)) in deps.iter_mut().zip(&job.source).enumerate(){
++                    if let Some(s)=source && !s.is_uniform(0){
++                        s.unpack(&mut states);
++                        for (row_id,(row,cells)) in rows.iter_mut().zip(states.chunks_exact(16)).enumerate(){
++                            for (x,&state) in cells.iter().enumerate(){match job.classes.get(state as usize).copied().unwrap_or(0){255=>*row|=1<<x,0=>{},mask=>parts.push((section,row_id,x,mask))}}
++                        }
++                    }
++                }
++                let page=stone_bake::cached_shapes(&job.dir,job.key,&deps,&parts);
++                if done.send(Ready{key:job.key,epoch:job.epoch,source:job.source,page}).is_err(){break}
++            }
++        });
++        Self{terrain:super::stone_macro::Macro::new(),texture,jobs:tx,results,revision:0,busy:false,epoch:0,clear:true,center:None,order:Vec::new(),cursor:0,classes:None,resident:HashMap::new()}
++    }
++    pub(super) fn view(&self)->wgpu::TextureView {self.texture.create_view(&Default::default())}
++    pub(super) fn reset(&mut self){self.clear=true;self.epoch=self.epoch.wrapping_add(1);self.classes=None;self.center=None;}
++    fn write(&self,q:&wgpu::Queue,at:wgpu::Origin3d,width:u32,height:u32,bytes:&[u8]){
++        q.write_texture(wgpu::TexelCopyTextureInfo{texture:&self.texture,mip_level:0,origin:at,aspect:wgpu::TextureAspect::All},bytes,
++            wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(width*4),rows_per_image:None},
++            wgpu::Extent3d{width,height,depth_or_array_layers:1});
++    }
++    fn header(&self,q:&wgpu::Queue,i:usize,key:Option<Key>){
++        let mut p=origin(i);p.y+=64;
++        let mut bytes=[0;16];if let Some(k)=key{
++            for (src,dst) in k.iter().zip(bytes.chunks_exact_mut(4)){dst.copy_from_slice(&src.to_le_bytes());}
++            bytes[12]=1;
++        }
++        self.write(q,p,4,1,&bytes);
++    }
++    pub(super) fn update(&mut self,q:&wgpu::Queue,center:Key,root:&Path,section:impl Fn(Key)->Option<Option<Arc<Section>>>,chunk:impl Fn((i32,i32))->Option<Arc<crate::chunk::Chunk>>,classes:impl FnOnce()->Vec<u8>){
++        let revision=super::STONE_RESET.load(std::sync::atomic::Ordering::Relaxed);
++        if self.revision!=revision { self.reset(); self.revision=revision; }
++        super::STONE_PAGES.store(self.resident.len(),std::sync::atomic::Ordering::Relaxed);
++        if self.clear {
++            self.terrain.reset();
++            self.write(q,wgpu::Origin3d{x:0,y:1040,z:0},256,320,&vec![0;256*320*4]);
++            self.write(q,wgpu::Origin3d{x:4,y:64,z:0},1,1,&[0xaa,0,0,0]);
++            for &i in self.resident.keys(){self.header(q,i,None);}
++            self.resident.clear();self.clear=false;
++        }
++        let classes=self.classes.get_or_insert_with(||Arc::new(classes())).clone();
++        let texture=&self.texture;
++        self.terrain.update((center[0],center[2]),classes,chunk,|(x,z),page|{
++            let at=wgpu::Origin3d{x:x.rem_euclid(64) as u32*4,y:1040+z.rem_euclid(64) as u32*5,z:0};
++            q.write_texture(wgpu::TexelCopyTextureInfo{texture,mip_level:0,origin:at,aspect:wgpu::TextureAspect::All},
++                bytemuck::cast_slice(page),wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(16),rows_per_image:None},
++                wgpu::Extent3d{width:4,height:5,depth_or_array_layers:1});
++        });
++        if self.center!=Some(center) {
++            if self.order.is_empty() {
++            for y in -2..2 {for z in -4..4 {for x in -4..4 {self.order.push([x,y,z]);}}}
++            self.order.sort_by_key(|k|k[0]*k[0]+2*k[1]*k[1]+k[2]*k[2]);
++            }
++            self.cursor=0;self.center=Some(center);
++        }
++        if let Ok(ready)=self.results.try_recv(){
++            self.busy=false;
++            if ready.epoch==self.epoch && (-4..4).contains(&(ready.key[0]-center[0])) && (-2..2).contains(&(ready.key[1]-center[1])) && (-4..4).contains(&(ready.key[2]-center[2]))
++                && inputs(ready.key,&section).is_some_and(|s|same(&s,&ready.source)){
++                let i=slot(ready.key);
++                self.write(q,origin(i),64,64,bytemuck::cast_slice(&ready.page));
++                self.header(q,i,Some(ready.key));
++                self.resident.insert(i,(ready.key,ready.source));
++            }
++        }
++        if self.busy { return; }
++        for _ in 0..MAX_CHECKS {
++            let offset=self.order[self.cursor];let key=std::array::from_fn(|i|center[i]+offset[i]);self.cursor=(self.cursor+1)%SLOTS;
++            let i=slot(key);let data=inputs(key,&section);
++            if let Some((old,s))=self.resident.get(&i){
++                if *old==key && data.as_ref().is_some_and(|p|same(s,p)){continue}
++                // Keep the previous page until its replacement is uploaded. Slot owners are checked by WGSL.
++            }
++            if !self.busy && let Some(source)=data {
++                let job=Job{key,epoch:self.epoch,source,classes:self.classes.as_ref().unwrap().clone(),dir:root.join("stone-shadow/v1/overworld")};
++                self.busy=self.jobs.try_send(job).is_ok();
++                if self.busy {break}
++            }
++        }
++    }
++}
++
+--- /dev/null
++++ b/crates/horizon-client-render/src/gfx/stone_macro.rs
+@@ -0,0 +1,102 @@
++//! Surface-only distant LOD. Four-by-four footprint samples approximate large ridges.
++use crate::chunk::Chunk;
++use std::{collections::{HashMap,HashSet,VecDeque},sync::{Arc,Weak,mpsc},thread};
++type Key = (i32,i32);
++const R:i32=19;
++const EMPTY:i16=i16::MIN;
++struct Column { owner:Weak<Chunk>, heights:[i16;16] }
++pub(super) struct Macro {
++    tx:mpsc::SyncSender<(Key,Arc<Chunk>,Arc<Vec<u8>>,u64)>,
++    rx:mpsc::Receiver<(Key,Weak<Chunk>,[i16;16],u64)>,
++    columns:HashMap<Key,Column>, pending:HashSet<Key>, dirty:VecDeque<Key>,
++    center:Option<Key>, order:Vec<Key>, cursor:usize, busy:bool, generation:u64,
++}
++impl Macro {
++    pub(super) fn new()->Self {
++        let (tx,jobs)=mpsc::sync_channel::<(Key,Arc<Chunk>,Arc<Vec<u8>>,u64)>(1);
++        let (done,rx)=mpsc::channel();
++        thread::spawn(move || while let Ok((key,c,solid,generation))=jobs.recv() {
++            let mut heights=[EMPTY;16];
++            for z in 0..4 {for x in 0..4 {
++                let mut top=i32::MAX;
++                for (dx,dz) in [(0,0),(3,0),(0,3),(3,3)] {
++                    let xx=x*4+dx; let zz=z*4+dz;
++                    let mut found=None;
++                    for (i,s) in c.sections.iter().enumerate().rev() {
++                        if s.is_uniform(0) { continue; }
++                        for y in (0..16).rev() {
++                            let state=s.get((y*256+zz*16+xx) as usize);
++                            if solid.get(state as usize)==Some(&255) {
++                                let h=c.min_y()+i as i32*16+y;
++                                if (1..4).all(|d|solid.get(c.get(xx,h-d,zz) as usize)==Some(&255)) {
++                                    found=Some(h+1); break;
++                                }
++                            }
++                        }
++                        if found.is_some(){break;}
++                    }
++                    top=top.min(found.unwrap_or(i32::from(EMPTY)));
++                }
++                heights[(z*4+x) as usize]=top as i16;
++            }}
++            if done.send((key,Arc::downgrade(&c),heights,generation)).is_err(){break;}
++        });
++        Self{tx,rx,columns:HashMap::new(),pending:HashSet::new(),dirty:VecDeque::new(),center:None,order:vec![],cursor:0,busy:false,generation:0}
++    }
++    pub(super) fn reset(&mut self){self.columns.clear();self.dirty.clear();self.pending.clear();self.center=None;self.generation+=1;}
++    fn mark(&mut self,k:Key){if self.pending.insert(k){self.dirty.push_back(k);}}
++    fn page(&self,k:Key)->Vec<u32>{
++        let mut texels=vec![0;20];
++        let Some(col)=self.columns.get(&k) else{return texels};
++        // Resolve the 39 adjacent columns once for all sixteen receivers.
++        let strip: [_; (2*R+1) as usize] = std::array::from_fn(|x| self.columns.get(&(k.0 + x as i32 - R,k.1)));
++        for (i,&height) in col.heights.iter().enumerate(){
++            if height==EMPTY {continue;}
++            let mut slope=[0f32;2];
++            for (side,sign) in [(0,1),(1,-1)] {
++                for d in 2..=R*4 {
++                    let offset=i as i32%4+d*sign;
++                    let Some(other)=strip[(R+offset.div_euclid(4)) as usize] else{break};
++                    let h=other.heights[i/4*4+offset.rem_euclid(4) as usize];
++                    if h!=EMPTY {slope[side]=slope[side].max((f32::from(h)-f32::from(height)-1.0)/(4*d) as f32);}
++                }
++            }
++            let angle=|v:f32|(v.atan()*255.0/std::f32::consts::FRAC_PI_2).round() as u32;
++            texels[i]=(u32::from((i32::from(height)+32768) as u16))|(angle(slope[0])<<16)|(angle(slope[1])<<24);
++        }
++        texels[16]=k.0 as u32;texels[17]=k.1 as u32;texels[18]=1;texels
++    }
++    pub(super) fn update(&mut self,center:Key,classes:Arc<Vec<u8>>,chunk:impl Fn(Key)->Option<Arc<Chunk>>,mut upload:impl FnMut(Key,&[u32])){
++        if self.center!=Some(center){
++            if self.order.is_empty() {
++            for z in -R..=R {for x in -R..=R {if x*x+z*z<=R*R {self.order.push((x,z));}}}
++            self.order.sort_by_key(|&(x,z)|x*x+z*z);
++            }
++            self.columns.retain(|&(x,z),_|(x-center.0).abs()<=R && (z-center.1).abs()<=R);
++            self.center=Some(center);self.cursor=0;
++        }
++        if let Ok((key,owner,heights,generation))=self.rx.try_recv(){
++            self.busy=false;
++            if generation==self.generation && chunk(key).is_some_and(|c|owner.ptr_eq(&Arc::downgrade(&c))){
++                let changed=self.columns.get(&key).is_none_or(|old|old.heights!=heights);
++                self.columns.insert(key,Column{owner,heights});
++                if changed {for dx in -R..=R {let k=(key.0+dx,key.1);if self.columns.contains_key(&k){self.mark(k);}}}
++            }
++        }
++        for _ in 0..8 {
++            let offset=self.order[self.cursor];let k=(center.0+offset.0,center.1+offset.1);self.cursor=(self.cursor+1)%self.order.len();
++            let Some(c)=chunk(k) else{
++                if self.columns.remove(&k).is_some(){upload(k,&[0;20]); for dx in -R..=R{self.mark((k.0+dx,k.1));}}
++                continue;
++            };
++            if !self.busy && self.columns.get(&k).is_none_or(|col|!col.owner.ptr_eq(&Arc::downgrade(&c))){
++                self.busy=self.tx.try_send((k,c,classes.clone(),self.generation)).is_ok();break;
++            }
++        }
++        for _ in 0..2 {
++            let Some(k)=self.dirty.pop_front() else{break};
++            self.pending.remove(&k);
++            if self.columns.contains_key(&k){upload(k,&self.page(k));}
++        }
++    }
++}
+--- a/crates/horizon-client-render/src/gfx/native_entity.rs
++++ b/crates/horizon-client-render/src/gfx/native_entity.rs
+@@ -34,6 +34,7 @@
+     Entity = 0,
+     /// Chests, banners, bells, blocks a piston moves or the server just changed.
+     BlockEntity = 1,
++    Living = 2,
+ }
+ 
+ /// The bits of a quad's `Vertex::layer`, above `OIT_ENTITY`, that hold its kind: 0 for one
+@@ -44,7 +45,7 @@
+ 
+ /// A kind as a quad's layer carries it.
+ pub(super) fn kind_bits(kind: EntityKind) -> u32 {
+-    (kind as u32 + 1) << KIND_SHIFT
++    if matches!(kind, EntityKind::Living) { (1 << KIND_SHIFT) | (1 << 28) } else { (kind as u32 + 1) << KIND_SHIFT }
+ }
+ 
+ /// The runs of a frame's entity vertices that the stage lights, in the order they are drawn.
+--- a/crates/horizon-client-render/src/gfx/native_shadow.rs
++++ b/crates/horizon-client-render/src/gfx/native_shadow.rs
+@@ -411,10 +411,14 @@
+     device: &wgpu::Device,
+     entities: &wgpu::BindGroupLayout,
+     frame_layout: &wgpu::BindGroupLayout,
++    stone: Option<horizon_shader_api::check::StoneShadowOptions>,
+ ) -> wgpu::RenderPipeline {
+     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+         label: Some("Native shader pack entity shadow"),
+-        source: wgpu::ShaderSource::Wgsl(entity_source().into()),
++        source: wgpu::ShaderSource::Wgsl(if let Some(s)=stone {
++            let mask=(if s.living {1u32<<28} else {0}) | (if s.small {1u32<<29} else {0});
++            entity_source().replace("let unlit = overlay", &format!("let unlit = (layer & {mask}u) == 0u || overlay"))
++        } else { entity_source() }.into()),
+     });
+     let mut groups: [Option<&wgpu::BindGroupLayout>; GROUP as usize + 1] = Default::default();
+     groups[0] = Some(entities);
+@@ -546,6 +550,7 @@
+         vertex: Option<&horizon_shader_api::check::CheckedStage>,
+         constants: &[(String, f64)],
+         grid: Option<ShadowGrid<'_>>,
++        stone: Option<horizon_shader_api::check::StoneShadowOptions>,
+     ) -> Result<Self, String> {
+         let text = shader_source(
+             &(shadow_solid(shape.sprite_materials, solid_materials)
+@@ -554,6 +559,16 @@
+             shape.sprite_materials,
+             grid.as_ref().map(|g| g.material.source.as_str()),
+         );
++        // A full cube face lies on an integer world plane. Interior geometry, such
++        // as fence rails or a torch shaft, has fragments between all three planes.
++        let text=if stone.is_some_and(|v|v.detail) {
++            text.replace("@location(4) base: vec3<f32>,","@location(4) base: vec3<f32>, @location(5) @interpolate(flat) fine: u32,")
++                .replace("out.base = pos;", "out.base = pos; let halfgrid=(pos+frame.camera_position)*2.0; out.fine=u32(any(abs(halfgrid-round(halfgrid))>vec3<f32>(0.002)));")
++                .replace("if horizon_shadow_taken(in.base", "if in.fine==0u {discard;} if horizon_shadow_taken(in.base")
++                .replace("let color = horizon_terrain_sprite(in.uv", "if in.fine==0u {discard;} let color = horizon_terrain_sprite(in.uv")
++
++        } else {text};
++
+         // The vertex stage's call (`DISPLACE_PACK`) passes `shaded_tint` where its input has it.
+         let shaded = vertex.is_some_and(horizon_shader_api::check::CheckedStage::shaded_tint);
+         let text = horizon_shader_api::stages::shaded_entries(&text, shaded);
+@@ -749,7 +764,7 @@
+                 true,
+             )
+         });
+-        let entity = entity_pipeline(device, shape.entities, &frame_layout);
++        let entity = entity_pipeline(device, shape.entities, &frame_layout, stone);
+         // The grid's corners come from its group 1, not from vertex buffers.
+         let displaced = grid.as_ref().map(|g| {
+             pipeline_with(
+@@ -778,6 +793,7 @@
+ impl super::native_pack::NativePack {
+     /// The shadow camera's view this frame, for a pack with `[shadow]`.
+     pub fn shadow_request(&self, frame: &super::Frame) -> Option<super::external::ShadowView> {
++        if self.stone.is_some() && !self.stone_detail {return None;}
+         self.shadow.as_ref()?;
+         self.frame.shadow_view(frame)
+     }
+@@ -798,6 +814,20 @@
+         let map = &self.frame.shadow_map;
+         let sections = &lists.sections;
+         let [first, solid, translucent] = lists.draws;
++        if self.stone.is_some() && !self.stone_detail {
++            let mut pass = map.begin(encoder, "Stone living entity shadows", timing);
++            pass.set_pipeline(&shadow.entity);
++            pass.set_bind_group(0, lists.entity_group, &[]);
++            pass.set_bind_group(GROUP, &shadow.group, &[]);
++            pass.set_vertex_buffer(0, lists.entity_vertices.slice(..));
++            pass.set_index_buffer(sections.indices.slice(..), wgpu::IndexFormat::Uint32);
++            pass.draw_indexed(0..lists.entity_quads*6, 0, 0..1);
++            if lists.shadow_only_quads > 0 {
++                let first=lists.outline_base-lists.shadow_only_quads*4;
++                pass.draw_indexed(0..lists.shadow_only_quads*6,first as i32,0..1);
++            }
++            return;
++        }
+         let mut pass = map.begin(encoder, "Native shader pack shadow", timing.as_deref_mut());
+         pass.set_bind_group(0, lists.group, &[]);
+         pass.set_bind_group(GROUP, &shadow.group, &[]);
+--- a/crates/horizon-client/src/game/modding/native_shaders.rs
++++ b/crates/horizon-client/src/game/modding/native_shaders.rs
+@@ -66,6 +66,7 @@
+     /// The pack's files when it was last read (`fingerprint`).
+     stamp: Option<u64>,
+     looked: Option<Instant>,
++    stone_settings: Option<horizon_client::graphics::StoneSettings>,
+     selection: String,
+     resolved: PathBuf,
+     resolved_at: Option<Instant>,
+@@ -170,6 +171,8 @@
+ 
+     /// Vertices `run` are an entity's model: a mob's or a player's with what it holds and
+     /// wears, a vehicle's, a projectile's.
++    pub(super) fn stone_living(&self, run: std::ops::Range<usize>, posed: u32) { self.lit_run(run, posed, EntityKind::Living); }
++
+     pub(super) fn lit_entity(&self, run: std::ops::Range<usize>) {
+         self.lit_run(run, self.posed_vertices(), EntityKind::Entity);
+     }
+@@ -209,7 +212,9 @@
+         }
+         state.looked = Some(now);
+         let stamp = fingerprint(path);
+-        if stamp == state.stamp {
++        let stone=self.settings.horizon.stone;
++        let changed=state.stone_settings.replace(stone)!=Some(stone);
++        if !changed && stamp == state.stamp {
+             // A pack gone (no stamp) is never read: a renderer made again holds the world for
+             // nothing (`release_world`, which leaves a running pack's alone).
+             if stamp.is_none()
+@@ -219,7 +224,7 @@
+             }
+             return;
+         }
+-        if refused(path, stamp) {
++        if !changed && refused(path, stamp) {
+             // A renderer made again for this pack holds the world for it (`release_world`).
+             if let Some(renderer) = &mut self.renderer {
+                 renderer.release_world();
+@@ -237,15 +242,45 @@
+             Some(why) => Err(vec![why.clone()]),
+             None => Pack::read(path).map_err(|e| vec![e]),
+         };
+-        let result = read.and_then(|pack| {
+-            let report = check(&pack)
++        let result = read.and_then(|mut pack| {
++            let native_stone=matches!(pack.manifest.id.as_str(),"stone_sse_v03"|"stone_sse_hybrid"|"stone_sse_terrain");
++            let mut adapted=false;
++            if stone.enabled && !native_stone {
++                let backup=Pack {manifest:pack.manifest.clone(),files:pack.files.clone()};
++                if let Ok(template)=Pack::read(&Self::shader_packs_dir().join(".stone-shadows/vanilla.hshader")) {
++                    adapted=adapt_stone_material(&mut pack,&template) && check(&pack).is_ok();
++                    if !adapted { pack=backup; log::info!("Stone Shadows: using original shadow path for {}",pack.manifest.id); }
++                }
++            }
++            if stone.enabled && (native_stone || adapted) {
++                for (name,bytes) in &mut pack.files {
++                    if !name.ends_with(".wgsl"){continue;}
++                    let Ok(source)=std::str::from_utf8(bytes) else {continue;};
++                    if source.contains("stone_darkness") || source.contains("/* stone_pixel */") {
++                        *bytes=source.replace("const stone_darkness: f32 = 0.55;", &format!("const stone_darkness: f32 = {:.2};",f64::from(stone.strength)/100.0))
++                            .replace("false /* stone_pixel */",if stone.pixel {"true"} else {"false"}).into_bytes();
++                    }
++                }
++            }
++            let mut report = check(&pack)
+                 .map_err(|p| p.iter().map(ToString::to_string).collect::<Vec<String>>())?;
++            if stone.enabled && (native_stone || adapted) {
++                report.stone_shadows=Some(horizon_shader_api::check::StoneShadowOptions {
++                    living:stone.living, small:stone.small, detail:stone.detail,resolution:stone.resolution,
++                });
++            }
+             // The player's values (the pack's Shader Options page), else the defaults.
+             let options = &pack.manifest.options;
+             let values_pack =
+                 horizon_client::shader_pack_list::native_values_pack(path, &pack.manifest.id);
+             let values = horizon_client::shader_pack_list::load_values(&values_pack, options);
+-            let constants = options.iter().map(|o| o.id.clone()).zip(values).collect();
++            let constants = options.iter().zip(values).map(|(o,v)|{
++                let v=if report.stone_shadows.is_some() {match o.id.as_str(){
++                    "stone_fill"=>f64::from(stone.fill as u8),
++                    "shadows"|"stone_entity_shadows"=>1.0,_=>v,
++                }}else{v};
++                (o.id.clone(),v)
++            }).collect();
+             let sprites = || {
+                 let layers = self.pack.render.sprite_layers.iter();
+                 layers.map(|(name, layer)| (name.as_str(), *layer))
+@@ -424,6 +459,51 @@
+         let _ = walk(&values, &mut hasher);
+     }
+     Some(hasher.finish())
++}
++
++/// Adapter for native material packs with vanilla lighting or a guarded material shadow map.
++fn adapt_stone_material(pack:&mut Pack, template:&Pack)->bool {
++    if pack.manifest.ray_tracing.is_some() || pack.manifest.textures.iter().any(|t|t.id=="stone_visibility_v1") {return false;}
++    let Some(default)=template.manifest.material.as_ref() else{return false};
++    let mut stage=pack.manifest.material.clone().unwrap_or_else(||default.clone());
++    let old=if pack.manifest.material.is_some() {
++        let Some(src)=pack.source(&stage.file) else{return false};
++        if !src.contains("fn material(") {return false;}
++        if src.contains("shadow_map") && !src.contains("frame.has_shadow") {return false;}
++        if src.contains("textureSampleCompare") && !src.contains("frame.has_shadow == 0u") && !src.contains("frame.has_shadow != 0u") {return false;}
++        src.replace("frame.has_shadow","0u").replacen("fn material(","fn stone_original_material(",1)
++    } else { "fn stone_original_material(input:MaterialInput)->Surface {return Surface(input.albedo*vec4<f32>(input.lit_tint,1.0));}".to_owned() };
++    if pack.files.iter().any(|(name,b)| name.ends_with(".wgsl") && *name!=stage.file && std::str::from_utf8(b).is_ok_and(|s|s.contains("shadow_map")||s.contains("shadow_color")||s.contains("shadow_translucent"))) {return false;}
++    let Some(helpers)=template.source("visibility.wgsl") else{return false};
++    let file="stone_adapter_material.wgsl";
++    if pack.files.contains_key(file) {return false;}
++    let source=format!("{helpers}\n{old}\n{}",
++        "const stone_darkness: f32 = 0.55;
++         fn material(input:MaterialInput)->Surface {
++             let base=stone_original_material(input);
++             if frame.dimension!=0 || frame.sun_direction.y<=0.0 {return base;}
++             let direct=max(dot(input.normal,frame.sun_direction),0.0)*max(input.light.y-input.light.x,0.0)*(1.0-frame.rain);
++             if direct<=0.0 {return base;}
++             let vis=min(stone_visibility_at(input.position,input.normal),stone_caster_visibility(input.position,input.normal));
++             return Surface(vec4<f32>(base.color.rgb*(1.0-stone_darkness*direct*(1.0-vis)),base.color.a));
++         }");
++    stage.file=file.into();
++    pack.manifest.material=Some(stage);
++    pack.files.insert(file.into(),source.into_bytes());
++    for tex in &template.manifest.textures {
++        let Some(bytes)=template.files.get(&tex.file) else{return false};
++        if pack.files.contains_key(&tex.file){return false;}
++        pack.files.insert(tex.file.clone(),bytes.clone());pack.manifest.textures.push(tex.clone());
++    }
++    pack.manifest.shadow=Some(Default::default());
++    if pack.manifest.entity.is_none() {
++        let mut ent=template.manifest.entity.as_ref().unwrap().clone();
++        let Some(source)=template.source(&ent.file) else{return false};
++        ent.file="stone_adapter_entity.wgsl".into();
++        if pack.files.contains_key(&ent.file){return false;}
++        pack.files.insert(ent.file.clone(),source.as_bytes().to_vec());pack.manifest.entity=Some(ent);
++    }
++    true
+ }
+ 
+ #[cfg(test)]
+--- a/crates/horizon-client/src/game/mobs/creatures/mod.rs
++++ b/crates/horizon-client/src/game/mobs/creatures/mod.rs
+@@ -8011,7 +8011,7 @@
+                 } else {
+                     self.culled_for_rays(|| self.cull_entity_vertices(out, entity_start));
+                 }
+-                self.lit_posed_entity(entity_start..out.len(), posed_start);
++                self.stone_living(entity_start..out.len(), posed_start);
+                 continue;
+             };
+             // A mod's renderer for the type (`register_entity_renderers`) draws in place of its
+@@ -8203,7 +8203,7 @@
+             }
+             // The mob with what it holds and wears, once nothing more can drop it. Its beam,
+             // next, is no surface of it: Horizon's to draw.
+-            self.lit_posed_entity(entity_start..out.len(), posed_start);
++            self.stone_living(entity_start..out.len(), posed_start);
+             // GuardianRenderer: the laser to the locked target.
+             if let Some((time, scale)) = beam
+                 && !modded
+@@ -8346,6 +8346,7 @@
+                     0,
+                     out,
+                 );
++                for vertex in &mut out[start..] {vertex.layer |= 1<<29;}
+                 self.lit_entity(start..out.len());
+                 if a.arrow.as_ref().is_some_and(|s| s.on_fire()) {
+                     flame_geometry(atlas, c, 0.5, 0.5, self.yaw, light, out);
+@@ -8374,6 +8375,7 @@
+                     0,
+                     out,
+                 );
++                for vertex in &mut out[start..] {vertex.layer |= 1<<29;}
+                 self.lit_entity(start..out.len());
+                 continue;
+             }
+@@ -8383,6 +8385,7 @@
+                 ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge
+             ) {
+                 self.wind_charge_geometry(a, c, packed, alpha as f32, out);
++                for vertex in &mut out[start..] {vertex.layer |= 1<<29;}
+                 self.lit_entity(start..out.len());
+                 continue;
+             }
+@@ -8437,6 +8440,7 @@
+                     );
+                     horizon_client::gfx::mark_oit(&mut out[shell..]);
+                 }
++                for vertex in &mut out[start..] {vertex.layer |= 1<<29;}
+                 self.lit_entity(start..out.len());
+                 continue;
+             }
+@@ -8465,6 +8469,7 @@
+                         out,
+                     );
+                 }
++                for vertex in &mut out[start..] {vertex.layer |= 1<<29;}
+                 self.lit_entity(start..out.len());
+                 continue;
+             }
+--- a/crates/horizon-shader-api/src/check.rs
++++ b/crates/horizon-shader-api/src/check.rs
+@@ -357,6 +357,8 @@
+ 
+ #[derive(Debug)]
+ pub struct Report {
++    /// Runtime selection, assigned by the client after shader validation.
++    pub stone_shadows: Option<StoneShadowOptions>,
+     pub stages: Vec<CheckedStage>,
+     /// The manifest's `[sky]`.
+     pub sky: Option<crate::manifest::Stage>,
+@@ -371,6 +373,9 @@
+     /// The manifest the stages were checked against.
+     pub manifest: crate::manifest::Manifest,
+ }
++
++#[derive(Clone,Copy,Debug,Default)]
++pub struct StoneShadowOptions { pub living:bool, pub small:bool, pub detail:bool, pub resolution:u32 }
+ 
+ impl Report {
+     /// Whether the pack reads the terrain's own inputs, which the vertex doesn't hold: a stage
+@@ -522,6 +527,7 @@
+     }
+     if problems.is_empty() {
+         Ok(Report {
++            stone_shadows: None,
+             sky: pack.manifest.sky.clone(),
+             stages: checked,
+             textures,
+--- a/crates/horizon-client/src/game/interface/shader_packs.rs
++++ b/crates/horizon-client/src/game/interface/shader_packs.rs
+@@ -85,7 +85,7 @@
+ 
+ pub(super) fn picked_pack(settings: &horizon_client::settings::Settings) -> &str {
+     active_pack(
+-        dev_pack().unwrap_or(&settings.horizon.shader_pack),
++        dev_pack().unwrap_or(if settings.horizon.stone.enabled && settings.horizon.shader_pack.is_empty() { "horizon:stone_sse_hybrid" } else { &settings.horizon.shader_pack }),
+         &settings.mods,
+     )
+ }
+--- a/crates/horizon-client-render/src/shader_pack_list.rs
++++ b/crates/horizon-client-render/src/shader_pack_list.rs
+@@ -93,6 +93,7 @@
+     let mut packs: Vec<Entry> = paths
+         .iter()
+         .filter_map(|p| entry(p))
++        .filter(|e| !matches!(e.key.as_str(), "horizon:stone_sse_hybrid"|"horizon:stone_sse_terrain"))
+         .filter(|e| keys.insert(e.key.clone()))
+         .collect();
+     for pack in &mut packs {
+@@ -104,8 +105,8 @@
+         }
+     }
+     packs.sort_by(|a, b| {
+-        (a.kind == Kind::Classic, a.title.to_lowercase())
+-            .cmp(&(b.kind == Kind::Classic, b.title.to_lowercase()))
++        (a.key != "horizon:stone_sse_v03", a.kind == Kind::Classic, a.title.to_lowercase())
++            .cmp(&(b.key != "horizon:stone_sse_v03", b.kind == Kind::Classic, b.title.to_lowercase()))
+     });
+     packs
+ }
+@@ -166,6 +167,10 @@
+ /// whose pack this build refuses (another API line) keeps that pack's path, so loading it says
+ /// why; a pack that reads comes first.
+ pub fn resolve(dir: &Path, picked: &str) -> (String, PathBuf) {
++    if picked=="horizon:stone_sse_hybrid" {
++        let internal=dir.join(".stone-shadows/vanilla.hshader");
++        if internal.is_file() {return (picked.to_owned(),internal);}
++    }
+     if picked.is_empty() {
+         return (String::new(), dir.join(picked));
+     }

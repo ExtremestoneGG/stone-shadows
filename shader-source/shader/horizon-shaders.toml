@@ -1,0 +1,628 @@
+schema = 1
+id = "stone_sse_v03"
+name = "Stone Shader"
+version = "0.5.0"
+description = "Biome lighting, water and atmosphere with optional Stone Shadows."
+api = "0.2"
+authors = ["Stone"]
+
+shared = ["color.wgsl", "visibility.wgsl"]
+
+[[textures]]
+id = "stone_visibility_v1"
+file = "stone_visibility.png"
+wrap = "clamp"
+filter = "nearest"
+
+[[options]]
+id = "stone_ridges"
+name = "Terrain horizon shadows"
+type = "bool"
+default = true
+
+[[options]]
+id = "stone_detail"
+name = "Local shadow range"
+type = "float"
+default = 64.0
+min = 16.0
+max = 64.0
+step = 8.0
+
+[[options]]
+id = "stone_proof"
+name = "Visibility diagnostic"
+type = "bool"
+default = false
+
+[frame]
+fog = "pack"
+
+[sky]
+file = "sky.wgsl"
+name = "Sky color"
+clouds = true
+sun = true
+
+[material]
+file = "material.wgsl"
+name = "Sunlight"
+
+[shadow]
+resolution = 512
+distance = 32.0
+option = "shadows"
+resolution_option = "shadow_resolution"
+distance_option = "shadow_distance"
+
+[[options]]
+id = "shadows"
+name = "Cast shadows"
+type = "bool"
+default = true
+
+[[options]]
+id = "shadow_distance"
+name = "Shadow distance"
+type = "choice"
+values = ["32", "48", "64"]
+default = "32"
+
+[[options]]
+id = "shadow_resolution"
+name = "Shadow resolution"
+type = "choice"
+values = ["256", "384", "512", "1024"]
+default = "512"
+
+[[options]]
+id = "sun_strength"
+name = "Sun intensity"
+type = "float"
+default = 0.8
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "soft_shadows"
+name = "Soft shadow edges"
+type = "bool"
+default = false
+
+[[options]]
+id = "biome_strength"
+name = "Biome color strength"
+type = "float"
+default = 0.50
+min = 0.0
+max = 1.0
+step = 0.02
+[[options]]
+id = "biome_transition_rate"
+name = "Biome transition speed"
+type = "float"
+default = 1.0
+min = 0.25
+max = 4.0
+step = 0.25
+[[options]]
+id = "sun_warmth"
+name = "Sunset color"
+type = "float"
+default = 0.75
+min = 0.0
+max = 1.0
+step = 0.05
+[[options]]
+id = "saturation"
+name = "Saturation"
+type = "float"
+default = 1.14
+min = 0.8
+max = 1.4
+step = 0.02
+[[post]]
+file = "light_mask.wgsl"
+name = "Visible sky and bright sources"
+output = "light_mask"
+scale = 0.25
+
+[[post]]
+file = "shafts.wgsl"
+name = "Sun shafts and glow"
+output = "air_light"
+scale = 0.25
+
+[[post]]
+file = "cloud_light.wgsl"
+name = "Vertical cloud lighting"
+
+[[options]]
+id = "cloud_gradient"
+name = "Vertical cloud lighting"
+type = "float"
+default = 0.75
+min = 0.0
+max = 1.0
+step = 0.05
+[[options]]
+id = "clear_water"
+name = "Clear water"
+type = "bool"
+default = true
+
+[[options]]
+id = "water_opacity"
+name = "Water opacity"
+type = "float"
+default = 0.60
+min = 0.25
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "water_depth_tint"
+name = "Deep water tint"
+type = "float"
+default = 0.65
+min = 0.0
+max = 1.0
+step = 0.05
+[[options]]
+id = "water_biome_strength"
+name = "Biome transparency"
+type = "float"
+default = 0.75
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "swamp_murk"
+name = "Swamp turbidity"
+type = "float"
+default = 0.75
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "coastal_clarity"
+name = "Coastal and lake clarity"
+type = "float"
+default = 0.55
+min = 0.0
+max = 1.0
+step = 0.05
+[[options]]
+id = "shore_foam"
+name = "Shore foam"
+type = "bool"
+default = true
+
+[[options]]
+id = "water_shimmer"
+name = "Surface ripples"
+type = "bool"
+default = true
+
+[[options]]
+id = "ripple_style"
+name = "Ripple pattern"
+type = "choice"
+values = ["Opção 1", "Opção 2"]
+default = "Opção 1"
+
+[[options]]
+id = "ripple_pixelated"
+name = "Pixel-aligned cells"
+type = "bool"
+default = false
+
+[[options]]
+id = "ripple_cell_size"
+name = "Cell size"
+type = "float"
+default = 1.0
+min = 0.5
+max = 3.0
+step = 0.25
+
+[[options]]
+id = "ripple_region_preset"
+name = "Regional water detail"
+type = "choice"
+values = ["Natural", "Mais detalhes em praias e rios", "Discreto e econômico", "Uniforme"]
+default = "Natural"
+
+[[options]]
+id = "water_caustic_strength"
+name = "Underwater caustics"
+type = "float"
+default = 0.55
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "underwater_caustic_visibility"
+name = "Caustic intensity"
+type = "float"
+default = 0.30
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "underwater_caustic_shadowing"
+name = "Caustic shadowing"
+type = "float"
+default = 0.30
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "underwater_surface_opacity"
+name = "Surface opacity from below"
+type = "float"
+default = 0.55
+min = 0.05
+max = 0.95
+step = 0.05
+
+[[options]]
+id = "underwater_sun_shafts"
+name = "Underwater sun shafts"
+type = "float"
+default = 0.40
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "underwater_sun_flare"
+name = "Underwater sun flare"
+type = "float"
+default = 0.60
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "underwater_color_strength"
+name = "Biome water color filter"
+type = "float"
+default = 0.65
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "sun_glint_strength"
+name = "Sun reflection"
+type = "float"
+default = 0.45
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "sun_glint_model"
+name = "Sun reflection model"
+type = "choice"
+values = ["Phong rápido", "Blinn-Phong"]
+default = "Phong rápido"
+
+[[options]]
+id = "sun_glint_focus"
+name = "Reflection focus"
+type = "choice"
+values = ["Suave", "Focado"]
+default = "Suave"
+
+
+
+[[textures]]
+id = "ripple_tile"
+file = "marola.png"
+wrap = "repeat"
+filter = "linear"
+
+[[options]]
+id = "ripple_motion"
+name = "Cell movement"
+type = "choice"
+values = ["Econômico", "Orgânico"]
+default = "Econômico"
+
+[[options]]
+id = "ripple_strength"
+name = "Ripple visibility"
+type = "float"
+default = 0.12
+min = 0.0
+max = 1.0
+step = 0.01
+
+[[options]]
+id = "foam_reach"
+name = "Foam distance"
+type = "float"
+default = 24.0
+min = 8.0
+max = 48.0
+step = 4.0
+
+[[options]]
+id = "water_shadows"
+name = "Water shadows"
+type = "bool"
+default = true
+
+
+[[options]]
+id = "foam_strength"
+name = "Foam visibility"
+type = "float"
+default = 0.55
+min = 0.0
+max = 1.0
+step = 0.05
+
+
+
+[entity]
+file = "entity.wgsl"
+name = "Emissive eyes and surfaces"
+
+[[tags]]
+id = "mineral"
+sprites = ["block/*_ore"]
+
+[[tags]]
+id = "coal"
+sprites = ["block/*coal_ore"]
+
+[[tags]]
+id = "quartz"
+sprites = ["block/nether_quartz_ore"]
+
+[[tags]]
+id = "nether_gold"
+sprites = ["block/nether_gold_ore"]
+
+[[options]]
+id = "cave_darkness"
+name = "Cave darkness"
+type = "float"
+default = 0.68
+min = 0.0
+max = 0.9
+step = 0.02
+
+[[options]]
+id = "mineral_glow"
+name = "Ore vein glow"
+type = "float"
+default = 0.14
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "source_glow"
+name = "Light source and eye glow"
+type = "float"
+default = 0.65
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "emission_rolloff"
+name = "Highlight compression"
+type = "float"
+default = 0.84
+min = 0.0
+max = 1.0
+step = 0.04
+
+[[options]]
+id = "ray_strength"
+name = "Sun shafts (off by default)"
+type = "float"
+default = 0.0
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "ray_samples"
+name = "Shaft quality"
+type = "choice"
+values = ["Econômico", "Suave"]
+default = "Econômico"
+
+[[options]]
+id = "ray_biome"
+name = "Biome shaft tint"
+type = "float"
+default = 0.50
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "local_halo"
+name = "Light source bloom"
+type = "float"
+default = 0.45
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "nether_halo"
+name = "Nether glow"
+type = "float"
+default = 0.0
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "nether_biome_tint"
+name = "Nether biome tint"
+type = "float"
+default = 0.55
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "nether_red_strength"
+name = "Crimson atmosphere"
+type = "float"
+default = 0.70
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "nether_fog_strength"
+name = "Nether fog color"
+type = "float"
+default = 0.20
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "nether_horizon_visibility"
+name = "Nether visibility distance"
+type = "float"
+default = 0.35
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "fortress_matte_lift"
+name = "Fortress brick visibility"
+type = "float"
+default = 0.55
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "mob_shadows"
+name = "Mob shading"
+type = "bool"
+default = true
+
+[[options]]
+id = "vanilla_water"
+name = "Original animated water texture"
+type = "float"
+default = 0.45
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "underwater_clarity"
+name = "Underwater clarity"
+type = "float"
+default = 0.8
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "fog_strength"
+name = "Atmospheric fog"
+type = "float"
+default = 0.0
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[pages]]
+id = "main"
+name = "Stone Shader"
+items = ["page:desempenho", "page:sol", "page:godrays", "page:biomas", "page:agua", "page:submerso", "page:nether", "page:fontes", "page:imersao"]
+
+[[pages]]
+id = "desempenho"
+name = "Performance and shadows"
+items = ["shadows", "stone_fill", "stone_entity_shadows",  "stone_ridges", "stone_detail", "stone_proof", "mob_shadows", "water_shadows", "travel_lod", "soft_shadows", "shadow_distance", "shadow_resolution"]
+
+[[pages]]
+id = "sol"
+name = "Sun, color and clouds"
+items = ["sun_strength", "sun_warmth", "cloud_gradient", "saturation"]
+
+[[pages]]
+id = "godrays"
+name = "Sun shafts"
+items = ["ray_strength", "ray_samples", "ray_biome"]
+
+[[pages]]
+id = "biomas"
+name = "Biome colors"
+items = ["biome_strength", "biome_transition_rate"]
+
+[[pages]]
+id = "agua"
+name = "Water and transparency"
+items = ["clear_water", "water_opacity", "water_depth_tint", "vanilla_water", "water_biome_strength", "swamp_murk", "coastal_clarity", "sun_glint_strength", "sun_glint_model", "sun_glint_focus", "water_shimmer", "ripple_style", "ripple_pixelated", "ripple_cell_size", "ripple_region_preset", "water_caustic_strength", "ripple_strength", "ripple_motion", "shore_foam", "foam_strength", "foam_reach"]
+
+[[pages]]
+id = "submerso"
+name = "Underwater effects"
+items = ["underwater_caustic_visibility", "underwater_caustic_shadowing", "underwater_surface_opacity", "underwater_sun_shafts", "underwater_sun_flare", "underwater_color_strength", "underwater_clarity"]
+
+[[pages]]
+id = "nether"
+name = "Nether colors and atmosphere"
+items = ["nether_biome_tint", "nether_red_strength", "nether_fog_strength", "nether_horizon_visibility", "fortress_matte_lift", "nether_halo"]
+
+[[pages]]
+id = "fontes"
+name = "Light sources and the Nether"
+items = ["source_glow", "emission_rolloff", "mineral_glow", "local_halo", "cave_darkness"]
+
+[[pages]]
+id = "imersao"
+name = "Visibility and immersion"
+items = ["fog_strength"]
+
+[[tags]]
+id = "leaves"
+sprites = ["block/*_leaves", "block/short_grass", "block/tall_grass_*", "block/fern"]
+
+[[tags]]
+id = "fortress_bricks"
+sprites = ["block/nether_bricks", "block/cracked_nether_bricks", "block/chiseled_nether_bricks"]
+
+[[options]]
+id = "travel_lod"
+name = "Distant foliage in motion"
+type = "bool"
+default = true
+
+
+[[options]]
+id = "stone_fill"
+name = "Directional shadow transition"
+type = "bool"
+default = false
+
+[[options]]
+id = "stone_entity_shadows"
+name = "Living entity shadows"
+type = "bool"
+default = true

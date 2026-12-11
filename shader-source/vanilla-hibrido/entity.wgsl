@@ -1,0 +1,1 @@
+fn entity(input: EntityInput) -> Surface { let base=input.albedo.rgb*input.tint.rgb*input.shade; return Surface(vec4<f32>(mix(base,input.overlay.rgb,input.overlay.a)*input.lightmap,input.albedo.a*input.tint.a)); }

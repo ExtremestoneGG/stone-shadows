@@ -1,0 +1,65 @@
+schema = 1
+id = "stone_sse_hybrid"
+name = "Vanilla + sombras híbridas"
+version = "0.5.0"
+api = "0.2"
+authors = ["Stone"]
+description = "Terreno vanilla com consulta de visibilidade solar Stone."
+shared = ["visibility.wgsl"]
+
+[material]
+file = "material.wgsl"
+
+[[textures]]
+id = "stone_visibility_v1"
+file = "stone_visibility.png"
+wrap = "clamp"
+filter = "nearest"
+
+[[options]]
+id = "shadows"
+name = "Sombras projetadas Stone"
+type = "bool"
+default = true
+
+[[options]]
+id = "stone_ridges"
+name = "Macrossombras"
+type = "bool"
+default = true
+
+[[options]]
+id = "stone_detail"
+name = "Alcance de detalhe"
+type = "float"
+default = 64.0
+min = 16.0
+max = 64.0
+step = 8.0
+
+[[options]]
+id = "stone_proof"
+name = "Diagnóstico em xadrez"
+type = "bool"
+default = false
+
+[[options]]
+id = "stone_fill"
+name = "Transição solar: preenchimento direcional"
+description = "Desligado: fade. Ligado: a borda avança sobre cada bloco."
+type = "bool"
+default = false
+
+[[options]]
+id = "stone_entity_shadows"
+name = "Sombras dos mobs e jogadores"
+type = "bool"
+default = true
+
+[shadow]
+resolution = 512
+distance = 32.0
+option = "shadows"
+
+[entity]
+file = "entity.wgsl"
