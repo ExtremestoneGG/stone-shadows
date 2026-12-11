@@ -1,7 +1,13 @@
 # Stone Shadows 0.5.0
-A terrain shadow cache and optional real-time entity shadows for Horizon on Windows x64. This testing release includes the source patch, editable WGSL materials and two shader packs. The native client must be built locally. Minecraft assets, saves and accounts are not distributed.
+A terrain shadow cache and optional real-time entity shadows for Horizon on Windows x64. This testing release includes the source patch, editable WGSL materials and two shader packs. A prebuilt Windows installer is available. Minecraft assets, saves and accounts are not distributed.
 
-## Install in Horizon Launcher
+## Install on Windows (no compilation)
+1. Prepare Horizon nightly-2026-11-22-f1bb66f with 26.3 resources using your existing launcher.
+2. [Download the Windows installer ZIP](https://github.com/ExtremestoneGG/stone-shadows/releases/download/v0.5.0/Stone-Shadows-0.5.0-Installer-win64.zip), extract all files and open **Install.cmd**.
+3. Select your installed horizon-launcher.exe and type INSTALL if you trust this unsigned build. The installer verifies its payload, imports the client separately and adds the packs to the default game directory. For custom instances run Install.ps1 with -GameDir pointing to the instance directory.
+4. Open the launcher and play the imported version. Enable **Vanilla shadows** under **Graphics > Shaders**. The original nightly remains available. No saves are included.
+
+## Build from source instead
 1. Prepare **nightly-2026-11-22-f1bb66f** and its 26.3 game resources in Horizon Launcher. Install its Windows GNU Rust 1.99.1 build tools. Have Git available.
 2. Download and extract the source release. Open PowerShell in the extracted folder and run the commands below. Compilation can take a while. Stop if any command reports an error.
 ~~~powershell
@@ -39,3 +45,4 @@ The figure shows mean run-level 99th-percentile frame time in milliseconds (lowe
 See LICENSE, LICENSES and THIRD_PARTY_NOTICES.md. The patch targets the exact upstream commit listed above.
 
 [Drag the interactive shadow comparison](https://extremestonegg.github.io/stone-shadows/). Captured FPS is illustrative only because GPU load was uncontrolled.
+
